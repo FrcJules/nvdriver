@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -14,6 +15,7 @@ import unittest
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
+BIND_HOST_PATHS = re.compile(r"/run/\.containerenv|/\.dockerenv|/(?:dev|sys|proc)/")
 
 
 def sandboxed_bind_script(root: Path) -> str:
@@ -21,12 +23,10 @@ def sandboxed_bind_script(root: Path) -> str:
 
     The container markers move too, so --bind sees the fixture's markers rather than those of
     the host running the tests (a container CI runner would otherwise trip the namespace guard).
+    One pass, so a fixture root whose own path holds one of these tokens is not rewritten again.
     """
     source = (REPO / "tools/bind_dev_nodes.sh").read_text()
-    for name in ("dev", "sys", "proc"):
-        source = source.replace(f"/{name}/", f"{root}/{name}/")
-    return source.replace("/.dockerenv", f"{root}/.dockerenv").replace(
-        "/run/.containerenv", f"{root}/run/.containerenv")
+    return BIND_HOST_PATHS.sub(lambda m: f"{root}{m.group(0)}", source)
 
 
 STOCK_OBJ = Path("/usr/src/nvidia-580.178.04/nvidia/nv-kernel.o_binary")
