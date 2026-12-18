@@ -4139,6 +4139,15 @@ fn volt_get_rail_info_2605_follows_the_volt3x_groups() {
         assert_eq!(volt_get_rail_info_2605(&mut params, built), status::OK);
         assert_eq!(params, [0u8; 20]);
     }
+    // The size check comes first, whatever the VOLT 3.x state.
+    for built in [Some(true), Some(false), None] {
+        let mut short = [0xaau8; 19];
+        assert_eq!(
+            volt_get_rail_info_2605(&mut short, built),
+            status::INVALID_PARAM_STRUCT
+        );
+        assert_eq!(short, [0xaau8; 19]);
+    }
 }
 
 /// `0x2080a709` (`_nv058610rm`) returns GPU+0x6b40 as a u64. Stock's HAL binder sets it to

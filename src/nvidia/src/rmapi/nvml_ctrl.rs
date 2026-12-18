@@ -3529,15 +3529,12 @@ pub fn read_prom_vbios_volt3x_built(mut rd32: impl FnMut(u64) -> u32) -> Option<
     const DEVICE_SLOT: u32 = 27 * 4;
     const POLICY_SLOT: u32 = 28 * 4;
 
-    let perf = prom_perf_tables(&mut rd32)?;
-    if perf.perf_token_ptr == 0 {
-        return None;
-    }
-    if perf.perf_token_size < MIN_TOKEN_BYTES {
+    let (token_ptr, token_size, image0_end, expansion_delta) = prom_bit_perf_v2_token(&mut rd32)?;
+    if token_size < MIN_TOKEN_BYTES {
         return Some(false);
     }
     // Stock order: rails, then devices, then policies; the first empty group ends the chain.
-    let locate = (perf.perf_token_ptr, perf.image0_end, perf.expansion_delta);
+    let locate = (token_ptr, image0_end, expansion_delta);
     let Some(rails) = Volt3xTable::at_slot(&mut rd32, locate, RAIL_SLOT)? else {
         return Some(false);
     };
@@ -3554,6 +3551,39 @@ pub fn read_prom_vbios_volt3x_built(mut rd32: impl FnMut(u64) -> u32) -> Option<
         return Some(false);
     };
     policies.policies_built(&mut rd32)
+}
+
+/// The data pointer and size of the first BIT `'P'` version 2 token whose data lies inside the
+/// PROM window, with the expansion-ROM image-0 end and delta used to adjust table pointers.
+///
+/// [`prom_perf_tables`] finds the same token, but it also reads the BIT `'C'` clock token. On the
+/// ACPI `_ROM` path a failed page read anywhere marks the whole read as failed. So that loop is not
+/// shared: a failure in the unrelated clock table must not discard the VOLT 3.x classification.
+fn prom_bit_perf_v2_token(rd32: &mut impl FnMut(u64) -> u32) -> Option<(u32, u32, u32, u32)> {
+    const TOKEN_PERF: u8 = 0x50;
+
+    let (bit_off, hdr_sz, tok_sz, tok_cnt) = prom_bit_header_checked(&mut *rd32)?;
+    let (image0_end, expansion_delta) = prom_expansion_rom_delta(&mut *rd32);
+    let mut i = 0u32;
+    while i < tok_cnt {
+        let p = bit_off + hdr_sz + i * tok_sz;
+        i += 1;
+        if prom_u8(rd32, p) != TOKEN_PERF || prom_u8(rd32, p + 1) != 2 {
+            continue;
+        }
+        let size = u32::from(prom_u16(rd32, p + 2));
+        let Some(dptr) = adjust_prom_ptr(
+            prom_bit_token_pointer(rd32, p, tok_sz),
+            image0_end,
+            expansion_delta,
+        ) else {
+            continue;
+        };
+        if size <= PROM_BYTES - dptr {
+            return Some((dptr, size, image0_end, expansion_delta));
+        }
+    }
+    None
 }
 
 /// The common header of the VBIOS VOLT 3.x rail, device and policy tables (stock reads it
@@ -3611,7 +3641,7 @@ impl Volt3xTable {
                 .ptr
                 .checked_add(self.header_size)?
                 .checked_add(n.checked_mul(self.entry_size)?)?;
-            if entry >= PROM_BYTES {
+            if entry.checked_add(self.entry_size)? > PROM_BYTES {
                 return None;
             }
             if pred(prom_u8(rd32, entry)) {
@@ -3634,7 +3664,15 @@ impl Volt3xTable {
         {
             return None;
         }
-        Some(self.count != 0)
+        if self.count == 0 {
+            return Some(false);
+        }
+        // Entry 0 must lie inside the PROM window; stock would read it before building it.
+        let end = self
+            .ptr
+            .checked_add(self.header_size)?
+            .checked_add(self.entry_size)?;
+        (end <= PROM_BYTES).then_some(true)
     }
 
     /// `_nv000275rm`: version `0x1x` only, header of 4 bytes or more, entry size `0x18` or more
@@ -5603,6 +5641,27 @@ mod tests {
             read_prom_vbios_volt3x_built(prom_reader(&prom)),
             Some(false)
         );
+    }
+
+    #[test]
+    fn volt3x_tables_must_fit_the_prom_window() {
+        extern crate std;
+        let devices = volt3x_devices([2, 0, 0, 0, 0, 0, 0, 0]);
+        let base = volt3x_prom(0xa0, &GV100_RAILS, &devices, &GV100_POLICIES);
+        let mut prom = std::vec![0u8; PROM_BYTES as usize];
+        prom[..base.len()].copy_from_slice(&base);
+        assert_eq!(read_prom_vbios_volt3x_built(prom_reader(&prom)), Some(true));
+        // A rail header that fits, with its first 12-byte entry past the end of the window.
+        let rails_at = PROM_BYTES - 5;
+        prom[0x200 + 26 * 4..0x204 + 26 * 4].copy_from_slice(&rails_at.to_le_bytes());
+        prom[rails_at as usize..].copy_from_slice(&GV100_RAILS[..5]);
+        assert_eq!(read_prom_vbios_volt3x_built(prom_reader(&prom)), None);
+        // Rails back in place; a device table whose type-2 entry is cut by the end of the window.
+        prom[0x200 + 26 * 4..0x204 + 26 * 4].copy_from_slice(&0x300u32.to_le_bytes());
+        let devices_at = PROM_BYTES - 4 - 0x10;
+        prom[0x200 + 27 * 4..0x204 + 27 * 4].copy_from_slice(&devices_at.to_le_bytes());
+        prom[devices_at as usize..].copy_from_slice(&devices[..4 + 0x10]);
+        assert_eq!(read_prom_vbios_volt3x_built(prom_reader(&prom)), None);
     }
 
     #[test]

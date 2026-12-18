@@ -574,10 +574,14 @@ pub const fn lpwr_a709_value(architecture: u32, implementation: u32) -> u32 {
 /// stock copies the legacy speedo and voltage-map block. This reply still has 20 zero bytes for
 /// that block: the speedo and voltage-map fields are not reproduced yet (#1383).
 pub fn volt_get_rail_info_2605(params: &mut [u8], volt3x_built: Option<bool>) -> NvStatus {
+    const PARAMS_BYTES: usize = 20;
+    if params.len() < PARAMS_BYTES {
+        return status::INVALID_PARAM_STRUCT;
+    }
     if volt3x_built == Some(true) {
         return status::NOT_SUPPORTED;
     }
-    zero_and_return(params, 20, status::OK)
+    zero_and_return(params, PARAMS_BYTES, status::OK)
 }
 
 /// Dispatch an extended REA-verified RM control. Returns `Some(status)` if handled here,
