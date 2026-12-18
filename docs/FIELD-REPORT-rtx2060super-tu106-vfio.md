@@ -25,7 +25,21 @@ Redacted: hostnames, user names, LAN addresses, GPU UUID.
 - Host OS: Ubuntu 24.04.1 desktop live image, kernel `6.8.0-41-generic`. AMD-Vi on with the default kernel command line, Secure Boot off.
 - The GPU drove the host's only monitor (`nouveau`) until the run. The desktop was then stopped and all four functions were bound to `vfio-pci` by the runner.
 - The runner's guest boots the host kernel, with the host `/usr` and the checkout read-only over 9p.
-- Every run used `NV_RS_VM_RAM_MB=8192 python3 tools/vm/run_vfio_guest.py --bdf 0000:27:00.0 --driver rust --rombar-off --timeout 600` with its own fresh `--out-dir`.
+- Every run used `NV_RS_VM_RAM_MB=8192 python3 tools/vm/run_vfio_guest.py --bdf 0000:27:00.0 --driver rust --rombar-off --timeout 600` with its own fresh `--out-dir` and an explicit `--cmd`. The guest commands, by run number in the table below:
+  - Runs 2 and 9 (PTX, no extra libraries on `LD_LIBRARY_PATH`):
+    `timeout 30 nvidia-smi; echo NVSMI_RC=$?; timeout 180 /repo/target/hardware-hello/cuda-parity-suite /repo/target/hardware-hello/native_hello.ptx "$GPU_BDF"; echo SUITE_RC=$?`
+    Run 2 used `timeout 120` for the suite, and run 9 had no `echo` markers.
+  - Runs 6, 7 and 8 (cubin): exactly the command above, with `native_hello.sm70.cubin` in place of `native_hello.ptx`.
+  - Runs 3 and 4 (PTX, pip libraries):
+    `export LD_LIBRARY_PATH=$(ls -d /repo/target/cu12libs/nvidia/*/lib | tr "\n" ":"); timeout 30 nvidia-smi -q -d CLOCK,POWER,TEMPERATURE,MEMORY | head -60; echo NVSMI_RC=$?; timeout 180 /repo/target/hardware-hello/cuda-parity-suite /repo/target/hardware-hello/native_hello.ptx "$GPU_BDF"; echo SUITE_RC=$?`
+  - Run 5 (cubin, pip libraries): the same `export LD_LIBRARY_PATH=...` prefix, then `timeout 30 nvidia-smi; timeout 180 /repo/target/hardware-hello/cuda-parity-suite /repo/target/hardware-hello/native_hello.sm70.cubin "$GPU_BDF"`.
+  - The two kernel files:
+    - `target/hardware-hello/native_hello.sm70.cubin` is a copy of the tracked `reports/checkpoints/native-hello-baseline-2da2fe783377/target/hardware-hello/native_hello.sm70.cubin`. No `nvcc` was installed.
+    - `target/hardware-hello/native_hello.ptx` is a 732-byte PTX file (`.version 6.0`, `.target sm_70`, entry `native_hello`) written for these runs. It is not in the tree.
+  - `target/cu12libs` holds the pip wheels listed below. Their `*.dist-info` directories are in it.
+  - Both kernel files and `target/cu12libs` are git-ignored (`/target/`).
+    - The runner digests `target/hardware-hello` as an ignored input. The passing run 5 has `ignored_inputs["target/hardware-hello"]` `129f565a296f695778c741148f7c3fb3031f9f737a2d6afb17cb923527e90616`.
+    - `target/cu12libs` is not fingerprinted by the runner.
 - nvdriver reports `ga10x: sysinfo (hypervisor, passthru, ...) 3 1 ...` (detected automatically).
 - The host kernel's taint stayed at its boot value for the whole session: `4097`, from the live image's ZFS modules. No new bit was set.
 
