@@ -3466,18 +3466,6 @@ pub(crate) unsafe fn activate_legacy_runtime(
                         facts.vbios_volt_pwm = acpi_volt.or_else(|| {
                             nv_rs_core::rmapi::nvml_ctrl::read_prom_vbios_volt_pwm_v50(&rd)
                         });
-                        let acpi_volt3x =
-                            nv_rs_core::rmapi::nvml_ctrl::read_prom_vbios_volt3x_built(|addr| {
-                                acpi_cache.read32(addr, acpi_fetch)
-                            });
-                        let acpi_volt3x = if acpi_cache.take_read_failure() {
-                            None
-                        } else {
-                            acpi_volt3x
-                        };
-                        facts.vbios_volt3x_built = acpi_volt3x.or_else(|| {
-                            nv_rs_core::rmapi::nvml_ctrl::read_prom_vbios_volt3x_built(&rd)
-                        });
                         let acpi_pwr = nv_rs_core::rmapi::nvml_ctrl::read_prom_vbios_pwr_limits(
                             |addr| acpi_cache.read32(addr, acpi_fetch),
                         );
@@ -3516,6 +3504,20 @@ pub(crate) unsafe fn activate_legacy_runtime(
                             facts.vbios_clocks,
                             factory_oc,
                         );
+                        // Last on this page cache: a page this read fails to fetch stays marked
+                        // failed, so it must not come before the independent readers above.
+                        let acpi_volt3x =
+                            nv_rs_core::rmapi::nvml_ctrl::read_prom_vbios_volt3x_built(|addr| {
+                                acpi_cache.read32(addr, acpi_fetch)
+                            });
+                        let acpi_volt3x = if acpi_cache.take_read_failure() {
+                            None
+                        } else {
+                            acpi_volt3x
+                        };
+                        facts.vbios_volt3x_built = acpi_volt3x.or_else(|| {
+                            nv_rs_core::rmapi::nvml_ctrl::read_prom_vbios_volt3x_built(&rd)
+                        });
                     }
                 }
                 if bios.is_none() {
