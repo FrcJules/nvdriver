@@ -3618,10 +3618,15 @@ impl Volt3xTable {
         if ptr.checked_add(5)? > PROM_BYTES {
             return None;
         }
+        let header_size = u32::from(prom_u8(rd32, ptr + 1));
+        // The whole declared header must lie inside the window, whatever the entry count.
+        if ptr.checked_add(header_size)? > PROM_BYTES {
+            return None;
+        }
         Some(Self {
             ptr,
             version: prom_u8(rd32, ptr),
-            header_size: u32::from(prom_u8(rd32, ptr + 1)),
+            header_size,
             entry_size: u32::from(prom_u8(rd32, ptr + 2)),
             count: u32::from(prom_u8(rd32, ptr + 3)),
             byte4: prom_u8(rd32, ptr + 4),
@@ -5655,6 +5660,9 @@ mod tests {
         let rails_at = PROM_BYTES - 5;
         prom[0x200 + 26 * 4..0x204 + 26 * 4].copy_from_slice(&rails_at.to_le_bytes());
         prom[rails_at as usize..].copy_from_slice(&GV100_RAILS[..5]);
+        assert_eq!(read_prom_vbios_volt3x_built(prom_reader(&prom)), None);
+        // An empty rail table (count 0) whose declared 0x20-byte header runs past the window.
+        prom[rails_at as usize..].copy_from_slice(&[0x10, 0x20, 0x0c, 0x00, 0x00]);
         assert_eq!(read_prom_vbios_volt3x_built(prom_reader(&prom)), None);
         // Rails back in place; a device table whose type-2 entry is cut by the end of the window.
         prom[0x200 + 26 * 4..0x204 + 26 * 4].copy_from_slice(&0x300u32.to_le_bytes());
