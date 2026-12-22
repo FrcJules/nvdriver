@@ -4448,11 +4448,14 @@ impl Ga10xGsp {
             // attach arguments): 0, as for 615's GPU_PHYS_IO_ADDR
             io: 0,
             bdf,
-            console_mem_size: if self.display_fused_off {
+            // `RmSetConsolePreservationParams` (580.178.04 osinit.c:1031) returns before any reservation on a virtual GPU
+            console_mem_size: if self.display_fused_off
+                || nv_rs_core::vgpu_mediator::is_vgpu_vf(self.rd(4))
+            {
                 0
             } else {
                 // Stock's own passthrough condition, not `info.is_passthru`: that one is the CPU's hypervisor bit
-                // and can be forced with `gsp_passthru`. A virtual GPU gets no reservation either way.
+                // and can be forced with `gsp_passthru`.
                 gsp_gmc::reserved_console_size_r580(
                     info.console_fb_size,
                     info.primary_vga != 0,
