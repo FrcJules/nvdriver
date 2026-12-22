@@ -62,6 +62,16 @@ impl<'a> CachedPromPage<'a> {
         core::mem::replace(&mut self.read_failed, false)
     }
 
+    /// [`Self::read32`] that returns `None` when the page fetch failed, and clears the sticky flag.
+    pub fn try_read32(
+        &mut self,
+        addr: u64,
+        fetch_page: impl FnMut(u32, &mut [u8]) -> bool,
+    ) -> Option<u32> {
+        let value = self.read32(addr, fetch_page);
+        (!self.take_read_failure()).then_some(value)
+    }
+
     /// Reads a little-endian 32-bit word at `addr` using `fetch_page(page_offset, buf)`.
     pub fn read32(&mut self, addr: u64, mut fetch_page: impl FnMut(u32, &mut [u8]) -> bool) -> u32 {
         let Some(off) = addr.checked_sub(PROM_BASE) else {
@@ -4119,15 +4129,40 @@ pub fn read_prom_vbios_volt3x_built(mut rd32: impl FnMut(u64) -> u32) -> Option<
 /// | 18 | `+0x6c6` | header byte 8 |
 /// | 19 | `+0x6c7` | header byte 9, `0xff` when the header has none |
 ///
-/// The voltage map (`_nv000274rm`) is the table at BIT `'P'` version 2 dword 8. `fuse` reads one
-/// BAR0 register, or returns `None` when the read fails.
+/// The voltage map (`_nv000274rm`) is the table at BIT `'P'` version 2 dword 8. `prom` and
+/// `fuse` read one BAR0 register each, or return `None` when the read fails.
 ///
-/// `None` when a part is missing or not modelled: stock then leaves the block partly filled. Not
+/// `None` when a read failed, or a part is missing or not modelled: stock then leaves the block
+/// partly filled. The entry links are not checked: `_nv000274rm` has filled the whole block before
+/// `_nv060929rm` follows them, and a refused chain does not clear it. Not
 /// modelled either: the registry overrides `RMHwSpeedoOverride`, `RmPmgrSpeedoCoefficient` and
 /// `RmPmgrSpeedoOffset`, and the virtualized modes in which stock skips this load (OBJVOLT
 /// `+0x14a` clear, from GPU `+0x90e`/`+0x4de2`).
 #[inline(never)]
 pub fn read_prom_volt_legacy_block(
+    mut prom: impl FnMut(u64) -> Option<u32>,
+    fuse: impl FnMut(u64) -> Option<u32>,
+) -> Option<[u8; 20]> {
+    let mut read_failed = false;
+    let block = decode_volt_legacy_block(
+        |address| {
+            prom(address).unwrap_or_else(|| {
+                read_failed = true;
+                0
+            })
+        },
+        fuse,
+    );
+    if read_failed {
+        None
+    } else {
+        block
+    }
+}
+
+/// [`read_prom_volt_legacy_block`] over a PROM reader that cannot report a failed read.
+#[inline(always)]
+fn decode_volt_legacy_block(
     mut rd32: impl FnMut(u64) -> u32,
     mut fuse: impl FnMut(u64) -> Option<u32>,
 ) -> Option<[u8; 20]> {
@@ -6538,6 +6573,11 @@ mod tests {
         }
     }
 
+    fn try_prom_reader(prom: &[u8]) -> impl FnMut(u64) -> Option<u32> + '_ {
+        let mut read = prom_reader(prom);
+        move |address| Some(read(address))
+    }
+
     #[test]
     fn volt_legacy_block_reports_the_maxwell_speedo_and_map_header() {
         for (map, count) in [(&GM107_MAP[..], 90), (&GM200_MAP[..], 101)] {
@@ -6547,7 +6587,7 @@ mod tests {
                 Some(false)
             );
             assert_eq!(
-                read_prom_volt_legacy_block(prom_reader(&prom), gm107_fuse),
+                read_prom_volt_legacy_block(try_prom_reader(&prom), gm107_fuse),
                 Some([
                     0x49, 0x06, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0xc8, 0, count, 0xff, 0x01, 0x02,
                     0x00, 0x03,
@@ -6562,7 +6602,7 @@ mod tests {
         let mut map = GM107_MAP;
         map[10..12].copy_from_slice(&[0x34, 0x12]);
         let prom = legacy_volt_prom(&map);
-        let block = read_prom_volt_legacy_block(prom_reader(&prom), gm107_fuse).unwrap();
+        let block = read_prom_volt_legacy_block(try_prom_reader(&prom), gm107_fuse).unwrap();
         assert_eq!(block[..8], [0x34, 0x12, 0, 0, 1, 0, 0, 0]);
         // Fields the header is too small for: byte 12 below 13 bytes, byte 9 below 10.
         for (header_size, byte12, byte9) in [(12, 0xff, 0x03), (9, 0xff, 0xff)] {
@@ -6570,7 +6610,7 @@ mod tests {
             map[1] = header_size;
             map[3] = 0;
             let prom = legacy_volt_prom(&map);
-            let block = read_prom_volt_legacy_block(prom_reader(&prom), gm107_fuse).unwrap();
+            let block = read_prom_volt_legacy_block(try_prom_reader(&prom), gm107_fuse).unwrap();
             assert_eq!(block[14..], [0, 0xff, 0x01, byte12, 0x00, byte9]);
         }
     }
@@ -6578,7 +6618,7 @@ mod tests {
     #[test]
     fn volt_legacy_block_needs_every_part() {
         let good = legacy_volt_prom(&GM107_MAP);
-        let read = |prom: &[u8]| read_prom_volt_legacy_block(prom_reader(prom), gm107_fuse);
+        let read = |prom: &[u8]| read_prom_volt_legacy_block(try_prom_reader(prom), gm107_fuse);
         assert!(read(&good).is_some());
         for (at, value) in [
             (0x1c2, b'W'), // no BIT 'V' token
@@ -6597,9 +6637,23 @@ mod tests {
         }
         for failed in [None, Some(0xbadf_1100), Some(u32::MAX)] {
             assert_eq!(
-                read_prom_volt_legacy_block(prom_reader(&good), |_| failed),
+                read_prom_volt_legacy_block(try_prom_reader(&good), |_| failed),
                 None
             );
+        }
+    }
+
+    #[test]
+    fn volt_legacy_block_rejects_a_failed_prom_read() {
+        // Bytes 4..8 and 8..12 of the map header: the parser accepts zeros for all of them.
+        let prom = legacy_volt_prom(&GM107_MAP);
+        for failed in [0x404, 0x408] {
+            let mut read = prom_reader(&prom);
+            let block = read_prom_volt_legacy_block(
+                |address| (address != PROM_BASE + failed).then(|| read(address)),
+                gm107_fuse,
+            );
+            assert_eq!(block, None, "offset {failed:#x}");
         }
     }
 

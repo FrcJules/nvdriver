@@ -4080,12 +4080,7 @@ pub(crate) unsafe fn activate_legacy_runtime(
                             nv_rs_core::rmapi::nvml_ctrl::read_prom_vbios_volt3x_built(&rd)
                         });
                         decoded_thermal_device = decode_vbios_thermal_device(|addr| {
-                            let v = acpi_cache.read32(addr, acpi_fetch);
-                            if acpi_cache.take_read_failure() {
-                                None
-                            } else {
-                                Some(v)
-                            }
+                            acpi_cache.try_read32(addr, acpi_fetch)
                         })
                         .or_else(|| decode_vbios_thermal_device(try_rd));
                         let acpi_fan_coolers =
@@ -4101,14 +4096,11 @@ pub(crate) unsafe fn activate_legacy_runtime(
                             nv_rs_core::rmapi::nvml_ctrl::read_prom_vbios_fan_cooler_built(&rd)
                         });
                         if facts.vbios_volt3x_built == Some(false) {
-                            let acpi_block =
+                            facts.volt_legacy_block =
                                 nv_rs_core::rmapi::nvml_ctrl::read_prom_volt_legacy_block(
-                                    |addr| acpi_cache.read32(addr, acpi_fetch),
+                                    |addr| acpi_cache.try_read32(addr, acpi_fetch),
                                     try_rd,
                                 );
-                            if !acpi_cache.take_read_failure() {
-                                facts.volt_legacy_block = acpi_block;
-                            }
                         }
                     }
                 }
@@ -4134,7 +4126,7 @@ pub(crate) unsafe fn activate_legacy_runtime(
             }
             if facts.vbios_volt3x_built == Some(false) && facts.volt_legacy_block.is_none() {
                 facts.volt_legacy_block =
-                    nv_rs_core::rmapi::nvml_ctrl::read_prom_volt_legacy_block(&rd, try_rd);
+                    nv_rs_core::rmapi::nvml_ctrl::read_prom_volt_legacy_block(try_rd, try_rd);
             }
             if let Some(limits) = vbios_pwr_limits {
                 facts.set_vbios_pwr_limits(limits);
