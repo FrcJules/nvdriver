@@ -127,47 +127,55 @@ Run 4 (stock) repeats run 3 (nvdriver) with the same guest command, kernel file,
 - `total_mem` was changed after these runs, by #1887 (`a50ad920`), which models stock's reserved heap on Turing: see the 2026-12-22 run below, which re-checks it on this card.
 - One run of each driver. This is not a performance comparison.
 
-### 2026-12-22 re-run: #1887 memory model, GSP-RM 620.73.04, and #1577 under Ubuntu's libraries `[O]`
-Same card and host, a later live USB session (kernel `6.8.0-41-generic` again). Each pair below is one nvdriver run
-and one stock run of the release named, same guest command. `tools/probe_fb_stats.py` could not find this card's
-`/dev/nvidiaN` minor in any run (`no Device Minor ... in /proc/driver/nvidia/gpus`) except under stock 620.73.04,
-where it succeeded; not investigated further here.
+### 2026-12-22 re-run: `total_mem` on 580.178.04 and 620.73.04, and #1577 with Ubuntu's libraries `[O]`
+Same card and host, a later live USB session (kernel `6.8.0-41-generic` again). Six runs: three pairs of one nvdriver
+run and one stock run, each pair with the same guest command and libraries. All six used the
+`native_hello.sm70.cubin` kernel argument, unloaded cleanly and left the host taint unchanged.
 
-**580.178.04, pip CUDA 12.9 libraries, PTX kernel** (nvdriver `kernel-open/nvidia_rs.ko` sha256
-`c4f2d9f78efa41fc09451c782f8a9d02953eec748a9982dc9ab0513ad244ba09`, built from `heeen:pr/rpc-abi-per-release`
-`1e310887` for this host's kernel):
-
-| | nvdriver | stock |
+| nvdriver build | Used for | `kernel-open/nvidia_rs.ko` sha256 |
 |---|---|---|
-| `total_mem` | 8163164160 | 8163426304 |
-| suite | 37/37 | 37/37 |
+| `master` `27e8a7b7` | 580.178.04, both pairs | `8f5971330c374fb56dd64672f663ec7e8f9f3c52a335573f447e81d4b535aca6` |
+| `1e310887` (the open #1940 stack), `ga10x_gsp_rm=620.73.04` | 620.73.04 | `c4f2d9f78efa41fc09451c782f8a9d02953eec748a9982dc9ab0513ad244ba09` |
 
-`total_mem` matches the `turing_total_from_usable` prediction in the section above to the byte: **#1887's model is
-confirmed 256 KiB low on this card**, now by a direct read, not only by formula. The heap range was not read under
-stock in this pair either, so whether the model or the range differs is still open.
+| Release, CUDA libraries | Suite, nvdriver / stock | `total_mem`, nvdriver | `total_mem`, stock |
+|---|---|---|---|
+| 580.178.04, pip 12.9 | 37/37, 37/37 | 8163164160 | 8163426304 |
+| 620.73.04, pip 12.9 | 37/37, 37/37 | 8302886912 | 8178630656 |
+| 580.178.04, Ubuntu 12.0.1 | 36/37, 36/37 | 8163164160 | 8163426304 |
 
-**620.73.04, pip CUDA 12.9 libraries, PTX kernel** (nvdriver `master` `27e8a7b7`, module sha256
-`8f5971330c374fb56dd64672f663ec7e8f9f3c52a335573f447e81d4b535aca6`, `ga10x_gsp_rm=620.73.04`; stock 620.73.04
-open kernel modules built from NVIDIA's `.run` for this host's kernel):
+In each pair the only differing result fields are `total_mem` and `pageable_memory_access` (0 under nvdriver, 1 under
+stock); all digests are equal. `tools/probe_fb_stats.py` worked in the three stock runs and failed in the three
+nvdriver runs (`no Device Minor ... in /proc/driver/nvidia/gpus`), so nvdriver's heap range below comes from its log.
 
-| | nvdriver | stock |
+**580.178.04: nvdriver is 262144 bytes (256 KiB) low, and the heap base accounts for all of it.**
+
+| | Range | Source |
 |---|---|---|
-| `total_mem` | 8302886912 | 8178630656 |
-| suite | 37/37 | 37/37 |
+| nvdriver | `0x1fc0000`..`0x1f3d6ffff` | `static info: FB length, heap base, limit` log line, before the CPU-RM's reservations |
+| stock | `0x1f80000`..`0x1e88bffff` | `fb_regions` of the probe, after them |
 
-nvdriver reports 124,256,256 bytes (118.5 MiB) **more** than stock here, the opposite direction from the 580 path
-above and a different size. This is the first TU106 data point under 620.73.04 for #2272; no `turing_total_from_usable`-style model exists yet for the GMCAPI (620+) path.
+`turing_total_from_usable` (#1887) takes the CPU-RM's reserved memory (`0x30000`) and then the reserved heap off the
+usable range. `[E]` Its inputs and results for the range up to nvdriver's limit `0x1f3d6ffff`:
 
-**580.178.04, Ubuntu `noble`'s CUDA 12.0.1 libraries (`libcublas12` etc.), cubin kernel:** both nvdriver and stock
-pass 36/37, both failing the same check, `primary_ctx_ok` (`cuDevicePrimaryCtxRetain` /
-`cuDevicePrimaryCtxGetState` / `cuDevicePrimaryCtxRelease`), with no CUDA call erroring (the suite aborts on any
-`CUcontext`/`CUresult` error, and did not). **Not #1577**: that issue is a `RM_MAP_MEMORY status=0x1f` at the
-second context, and `ctx2_ok`/`multi_ctx_ok` both pass here, under both drivers. `cufft_digest` is `0xf6a9a573`, the
-value the December report's recorded-GV100-runs comparison expected and did not get from the pip libraries
-(`0xa040fd07`, also reproduced here under both drivers with those libraries): this confirms the December guess that
-the digest difference was a library version, not a driver one.
+| Heap base | Usable bytes | Model | Compared with |
+|---|---|---|---|
+| `0x1fc0000` (nvdriver's) | 8352628736 | 8163164160 | equals nvdriver's `total_mem` |
+| `0x1f80000` (stock's) | 8352890880 | 8163426304 | equals stock's `total_mem` |
 
-Since `primary_ctx_ok` fails identically under stock, it is not a driver bug. Not investigated further.
+So the model is exact on this card, and nvdriver's heap starts 256 KiB too high. `[A]` That is the size of the VGA text
+console reservation. The 580.178.04 `RmDeterminePrimaryDevice` (`osinit.c:968`) clears `primary_vga` for a
+passed-through GPU, so stock reserves nothing here; nvdriver applied the reservation because this card is the guest's
+boot VGA device.
+
+**620.73.04: nvdriver is 124256256 bytes (118.5 MiB) high.** The stock region is `0x1fc0000`..`0x1e977ffff`;
+nvdriver's heap is `0x1fe0000`..`0x1f4c3ffff`. The cause of the total was not investigated here. This is a data point
+for #2272.
+
+**Ubuntu's CUDA 12.0.1 libraries: #1577 did not reproduce.** No `RM_MAP_MEMORY status=0x1f` was logged and `ctx2_ok`
+and `multi_ctx_ok` pass, where 4 of 4 runs of the first session failed. One run on the newer `master`; which change
+fixed it was not determined. Both drivers fail the same single check, `primary_ctx_ok`, so nvdriver is not its cause.
+`cufft_digest` is `0xf6a9a573` under both drivers with these libraries and `0xa040fd07` under both with the pip ones:
+the difference noted below comes from the library version, not the driver.
 
 ### CUDA Parity Suite digests vs recorded runs `[O]`/`[A]`
 The passing run's digests were compared with the GV100 runs recorded in `reports/final-parity-v19-3d-rust.json` and `reports/final-35c2-parity-v19-3d-rust.json`. Those runs match stock on GV100. On this card, **24 of 25** digests are identical, including:
@@ -207,11 +215,12 @@ This is the failure #1577 describes for cards whose BAR1 is shorter than video m
   - GSP-RM boot and unload are clean;
   - `nvidia-smi` works;
   - the CUDA Parity Suite passes 37/37 with current CUDA 12 libraries;
-  - #1577 reproduces with the CUDA 12.0.1 libraries.
+  - #1577 reproduced with the CUDA 12.0.1 libraries in the first session, and not in one run on `27e8a7b7`.
 
 ### Limitations
-- One card, one session, a VFIO guest only. There was no bare-metal run, no display output test and no performance measurement.
-- The stock baseline is a single run, for the PTX kernel and the pip CUDA 12.9 libraries only. The CUDA 12.0.1 failure was not repeated under stock.
+- One card, two live USB sessions, a VFIO guest only. There was no bare-metal run, no display output test and no performance measurement.
+- The first session has a single stock run (580.178.04, PTX kernel, pip CUDA 12.9 libraries); its CUDA 12.0.1 failure was not repeated under stock then. The 2026-12-22 session adds three stock runs, all with the cubin: 580.178.04 with each library set, and 620.73.04 with the pip libraries.
+- Each 2026-12-22 configuration was run once per driver.
 - The guest used the host kernel and `/usr`. The host was a live image, so the setup cannot be reproduced bit for bit from a package list.
 
 ### Raw data
