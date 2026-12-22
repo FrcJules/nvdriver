@@ -4374,6 +4374,8 @@ impl Ga10xGpu {
             self.mem.access_map = self.user_register_access_map(&info)?;
             if arch == Some(nv_rs_core::gpu::chip_arch::ArchFamily::Turing) {
                 self.mem.pma_extra_context = nv_rs_core::gpu::fb_heap_gmc::TURING_CONTEXT_RESERVE;
+                // the context reserve makes stock's reservation larger than the kernel-side pool, as on the 580 path
+                self.mem.cap_client_to_stock_total();
             }
         }
         // GA100 too: after the PCE-LCE update GSP-RM's stubbed mask decides its copy engines, as on stock
