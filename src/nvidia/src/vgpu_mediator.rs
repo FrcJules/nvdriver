@@ -16,13 +16,6 @@ use crate::le::idx::{put_u32 as wr_u32, put_u64 as wr_u64, u32 as rd_u32, u64 as
 /// Default guest `NV_PMC_BOOT_1` for a vGPU VF (`NV_PMC_BOOT_1_VGPU = _VF`, `0x2 << 16`).
 pub const NV_PMC_BOOT_1_VGPU_VF: u32 = 0x0002_0000;
 
-/// Whether `NV_PMC_BOOT_1` identifies an SR-IOV virtual function (`NV_PMC_BOOT_1_VGPU`, bits 17:16, is `_VF`), as
-/// `gpumgrGetGpuHalFactorOfVirtual` (580.178.04 gpu_mgr.c:991) and `gpuDetermineVirtualMode` (gpu.c:4211) test it for
-/// `IS_VIRTUAL`. Not the pre-SR-IOV `_PV` (1) that `pf_construct` handles.
-pub const fn is_vgpu_vf(boot1: u32) -> bool {
-    boot1 & 0x0003_0000 == NV_PMC_BOOT_1_VGPU_VF
-}
-
 /// Default guest `NV_PMC_BOOT_42` (`AD106` A1: `arch=0x19`, `impl=0x6`, `major=0xA`, `minor=0x1`).
 ///
 /// Guest `nvidia-open` 620.73.04 checks `PDB_PROP_GPU_VGPU_OFFLOAD_CAPABLE`, which is `TRUE` for
@@ -3248,16 +3241,6 @@ mod tests {
     const SHM_GPA: u64 = BASE_GPA + 0x2000;
     const EVT_GPA: u64 = BASE_GPA + 0x3000;
     const MSG_GPA: u64 = BASE_GPA + 0x4000;
-
-    #[test]
-    fn vgpu_vf_is_only_the_vf_encoding_of_pmc_boot_1() {
-        assert!(is_vgpu_vf(NV_PMC_BOOT_1_VGPU_VF));
-        assert!(is_vgpu_vf(0xfffe_ffff));
-        // _REAL, _PV and the unused encoding (also a register that reads all ones)
-        for boot1 in [0, 0x0001_0000, 0x0003_0000, u32::MAX] {
-            assert!(!is_vgpu_vf(boot1));
-        }
-    }
 
     fn send_vrpc(
         session: &mut VgpuSession,

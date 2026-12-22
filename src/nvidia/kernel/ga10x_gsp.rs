@@ -4440,6 +4440,9 @@ impl Ga10xGsp {
         } else {
             info.bar[3]
         };
+        let is_virtual = nv_rs_core::gpu::pf_construct::is_virtual_device(self.rd(4), || {
+            Ok::<u32, i32>(self.rd(0x8_f020))
+        })?;
         let mut s = fw::SystemInfo {
             bar0: info.bar[0],
             bar1: info.bar[1],
@@ -4448,10 +4451,8 @@ impl Ga10xGsp {
             // attach arguments): 0, as for 615's GPU_PHYS_IO_ADDR
             io: 0,
             bdf,
-            // `RmSetConsolePreservationParams` (580.178.04 osinit.c:1031) returns before any reservation on a virtual GPU
-            console_mem_size: if self.display_fused_off
-                || nv_rs_core::vgpu_mediator::is_vgpu_vf(self.rd(4))
-            {
+            // No reservation at all on a virtual GPU (`GPU+0xe00`): `_nv000790rm` leaves at `0xd6e9ae`
+            console_mem_size: if self.display_fused_off || is_virtual {
                 0
             } else {
                 // Stock's own passthrough condition, not `info.is_passthru`: that one is the CPU's hypervisor bit
