@@ -4451,10 +4451,12 @@ impl Ga10xGsp {
             console_mem_size: if self.display_fused_off {
                 0
             } else {
+                // Stock's own passthrough condition, not `info.is_passthru`: that one is the CPU's hypervisor bit
+                // and can be forced with `gsp_passthru`. A virtual GPU gets no reservation either way.
                 gsp_gmc::reserved_console_size_r580(
                     info.console_fb_size,
                     info.primary_vga != 0,
-                    info.is_passthru != 0,
+                    crate::software_manager::passthru_capable(),
                 )
             },
             max_user_va: info.max_user_va,
