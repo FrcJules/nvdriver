@@ -3925,6 +3925,7 @@ pub(crate) unsafe fn activate_legacy_runtime(
             // A record from an earlier activation must not survive a failed read below.
             facts.perf_test_spec = None;
             facts.vbios_fan_cooler_built = None;
+            facts.volt_legacy_block = None;
             let mut vbios_pwr_limits = None;
             // PROM, then ACPI `_ROM`; published after the block (`publish_bios_version`).
             bios = nv_rs_core::rmapi::nvml_ctrl::read_prom_bios_version(&rd);
@@ -4099,6 +4100,16 @@ pub(crate) unsafe fn activate_legacy_runtime(
                         facts.vbios_fan_cooler_built = acpi_fan_coolers.or_else(|| {
                             nv_rs_core::rmapi::nvml_ctrl::read_prom_vbios_fan_cooler_built(&rd)
                         });
+                        if facts.vbios_volt3x_built == Some(false) {
+                            let acpi_block =
+                                nv_rs_core::rmapi::nvml_ctrl::read_prom_volt_legacy_block(
+                                    |addr| acpi_cache.read32(addr, acpi_fetch),
+                                    try_rd,
+                                );
+                            if !acpi_cache.take_read_failure() {
+                                facts.volt_legacy_block = acpi_block;
+                            }
+                        }
                     }
                 }
                 if bios.is_none() {
@@ -4120,6 +4131,10 @@ pub(crate) unsafe fn activate_legacy_runtime(
                     facts.vbios_ina3221 =
                         nv_rs_core::rmapi::nvml_ctrl::read_prom_vbios_ina3221(&rd);
                 }
+            }
+            if facts.vbios_volt3x_built == Some(false) && facts.volt_legacy_block.is_none() {
+                facts.volt_legacy_block =
+                    nv_rs_core::rmapi::nvml_ctrl::read_prom_volt_legacy_block(&rd, try_rd);
             }
             if let Some(limits) = vbios_pwr_limits {
                 facts.set_vbios_pwr_limits(limits);
