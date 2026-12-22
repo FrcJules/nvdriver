@@ -1,6 +1,6 @@
 # Field report: GeForce RTX 2060 SUPER (TU106, 8 GiB, 256 MiB BAR1) in a VFIO guest, Ubuntu 24.04 live kernel 6.8: GSP-RM `580.178.04` on bare `master`
 
-Status: **observed on physical silicon, 2026-12-18.** All results are on bare `master` `0ec167a0` with no PRs stacked.
+Status: **observed on physical silicon, 2026-12-18 and 2026-12-22.** The results are from the first session, on bare `master` `0ec167a0` with no PRs stacked, unless a section says otherwise. The 2026-12-22 session used `master` `27e8a7b7` for 580.178.04 and the open #1940 stack for 620.73.04; [its section](#2026-12-22-re-run-total_mem-on-58017804-and-6207304-and-1577-with-ubuntus-libraries-o) names the build of each run.
 
 The host ran from a Ubuntu live USB stick: nothing was installed on the machine's own disks. Every hardware run went through `tools/vm/run_vfio_guest.py`, so a driver fault could only take down the disposable guest.
 
@@ -92,7 +92,7 @@ ga10x: fwsec-sb: result, status 0 0 0 0
 ga10x: booter-unload: result, WPR2 lo, hi 0 1ffffe00 0 0
 ```
 
-### All runs `[O]`
+### All runs of the first session `[O]`
 Nine runs on the same card and host session: eight with the same `nvidia_rs.ko`, and run 4 with stock 580.178.04. Four were made from a second agent session on the same host before the others.
 
 | Run | CUDA libs | Kernel arg | Result |
@@ -174,8 +174,8 @@ for #2272.
 **Ubuntu's CUDA 12.0.1 libraries: #1577 did not reproduce.** No `RM_MAP_MEMORY status=0x1f` was logged and `ctx2_ok`
 and `multi_ctx_ok` pass, where 4 of 4 runs of the first session failed. One run on the newer `master`; which change
 fixed it was not determined. Both drivers fail the same single check, `primary_ctx_ok`, so nvdriver is not its cause.
-`cufft_digest` is `0xf6a9a573` under both drivers with these libraries and `0xa040fd07` under both with the pip ones:
-the difference noted below comes from the library version, not the driver.
+`cufft_digest` is `0xf6a9a573` under both drivers with these libraries and `0xa040fd07` under both with the pip ones, so
+on this card the value follows the libraries, not the driver.
 
 ### CUDA Parity Suite digests vs recorded runs `[O]`/`[A]`
 The passing run's digests were compared with the GV100 runs recorded in `reports/final-parity-v19-3d-rust.json` and `reports/final-35c2-parity-v19-3d-rust.json`. Those runs match stock on GV100. On this card, **24 of 25** digests are identical, including:
@@ -185,13 +185,14 @@ The passing run's digests were compared with the GV100 runs recorded in `reports
 
 The one that differs is `cufft_digest`: `0xa040fd07` here, against `0xf6a9a573` in the recorded runs. `cufft2d_digest` has no recorded value to compare with.
 
-`[A]` cuFFT selects architecture-specific kernels, and the cuFFT versions differ (the version behind the recorded runs is not stated). So this may be a library or architecture difference rather than a driver one.
+`[A]` cuFFT selects architecture-specific kernels, and the cuFFT versions differ (the version behind the recorded runs is not stated). So this may be a library or architecture difference rather than a driver one. On this card, changing the libraries alone gives the recorded value (2026-12-22 session), which points to the library version, but does not prove it for the GV100 runs.
 
-`[O]` For the PTX kernel and the pip CUDA 12.9 libraries on this card, the driver is not the cause: stock 580.178.04 (run 4) gives the same `0xa040fd07` as nvdriver (run 3). The cubin run 5 gave that value too, but was not repeated under stock.
+`[O]` For the PTX kernel and the pip CUDA 12.9 libraries on this card, the driver is not the cause: stock 580.178.04 (run 4) gives the same `0xa040fd07` as nvdriver (run 3). The cubin run 5 gave that value too; it was not repeated under stock in that session, but the 2026-12-22 cubin runs with the same libraries give `0xa040fd07` under both drivers.
 
-### What fails `[O]`
-**A second CUDA context fails with Ubuntu's CUDA 12.0.1 libraries** (issue #1577):
-- With the Ubuntu packages, the suite stops at its second context every time: 4 of 4 runs, with either kernel argument.
+### What failed in the first session `[O]`
+**A second CUDA context failed with Ubuntu's CUDA 12.0.1 libraries** (issue #1577):
+- It did not reproduce in the one 2026-12-22 run on `27e8a7b7`.
+- With the Ubuntu packages, the suite stopped at its second context every time: 4 of 4 runs, with either kernel argument.
 - Each failing run logs the same two maps, at the same handles, just before the failure:
   ```
   nvidia_rs: rt RM_MAP_MEMORY handle=0x5c000014 status=0x1f
@@ -200,7 +201,7 @@ The one that differs is `cufft_digest`: `0xa040fd07` here, against `0xf6a9a573` 
 - No passing run logs any `status=0x1f`.
 
 This is the failure #1577 describes for cards whose BAR1 is shorter than video memory: a CPU map outside the static 256 MiB 1:1 window fails with `0x1f`, and the next context does not come up.
-- `[A]` The CUDA 12.0.1 libraries probably place a CPU-mapped allocation of the first context outside the window. On this card that happens every time, so it is a deterministic reproducer.
+- `[A]` The CUDA 12.0.1 libraries probably place a CPU-mapped allocation of the first context outside the window. On `0ec167a0` that happened every time on this card.
 - The data was also posted on #1577.
 
 ### Minor findings (report only)
