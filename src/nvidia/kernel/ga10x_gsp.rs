@@ -4451,7 +4451,11 @@ impl Ga10xGsp {
             console_mem_size: if self.display_fused_off {
                 0
             } else {
-                gsp_gmc::reserved_console_size(info.console_fb_size, info.primary_vga != 0)
+                gsp_gmc::reserved_console_size_r580(
+                    info.console_fb_size,
+                    info.primary_vga != 0,
+                    info.is_passthru != 0,
+                )
             },
             max_user_va: info.max_user_va,
             pci_config_mirror_base: mirror_base,
