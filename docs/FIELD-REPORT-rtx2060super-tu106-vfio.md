@@ -173,7 +173,8 @@ for #2272.
 
 **Ubuntu's CUDA 12.0.1 libraries: #1577 did not reproduce.** No `RM_MAP_MEMORY status=0x1f` was logged and `ctx2_ok`
 and `multi_ctx_ok` pass, where 4 of 4 runs of the first session failed. One run on the newer `master`; which change
-fixed it was not determined. Both drivers fail the same single check, `primary_ctx_ok`, so nvdriver is not its cause.
+fixed it was not determined. The single failing check, `primary_ctx_ok`, fails under both drivers. It
+combines three conditions, and which of them fails was not determined for either driver.
 `cufft_digest` is `0xf6a9a573` under both drivers with these libraries and `0xa040fd07` under both with the pip ones, so
 on this card the value follows the libraries, not the driver.
 
