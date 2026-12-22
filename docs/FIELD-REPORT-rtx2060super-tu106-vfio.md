@@ -4,7 +4,7 @@ Status: **observed on physical silicon, 2026-12-18.** All results are on bare `m
 
 The host ran from a Ubuntu live USB stick: nothing was installed on the machine's own disks. Every hardware run went through `tools/vm/run_vfio_guest.py`, so a driver fault could only take down the disposable guest.
 
-**Corrected 2026-12-22.** The first version of this report said that stock was never run on this card, and listed run 4 as a second passing nvdriver run. Run 4 was the stock 580.178.04 driver. nvdriver therefore has two passing runs (3 and 5), not three, and there is a paired stock baseline, now in [its own section](#paired-stock-580178-04-baseline-o).
+**Corrected 2026-12-22.** The first version of this report said that stock was never run on this card, and listed run 4 as a second passing nvdriver run. Run 4 was the stock 580.178.04 driver. nvdriver therefore has two passing runs (3 and 5), not three, and there is a paired stock baseline, now in [its own section](#paired-stock-58017804-baseline-o).
 
 `[O]` = observed on this hardware. `[A]` = derived from source, recorded data or arithmetic, not measured here.
 
@@ -139,7 +139,7 @@ The one that differs is `cufft_digest`: `0xa040fd07` here, against `0xf6a9a573` 
 
 `[A]` cuFFT selects architecture-specific kernels, and the cuFFT versions differ (the version behind the recorded runs is not stated). So this may be a library or architecture difference rather than a driver one.
 
-`[O]` It is not a driver difference: stock 580.178.04 on this card gives the same `0xa040fd07` (run 4).
+`[O]` For the PTX kernel and the pip CUDA 12.9 libraries on this card, the driver is not the cause: stock 580.178.04 (run 4) gives the same `0xa040fd07` as nvdriver (run 3). The cubin run 5 gave that value too, but was not repeated under stock.
 
 ### What fails `[O]`
 **A second CUDA context fails with Ubuntu's CUDA 12.0.1 libraries** (issue #1577):
