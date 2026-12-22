@@ -124,10 +124,50 @@ Run 4 (stock) repeats run 3 (nvdriver) with the same guest command, kernel file,
 
 - `nvidia-smi` agrees with the first row: FB `Reserved` is 293 MiB under nvdriver and 407 MiB under stock. BAR1 `Used` is 0 MiB and 2 MiB.
 - These are the two differences that [the GTX 1650 (TU117) report](FIELD-REPORT-gtx1650-tu117-vfio.md) lists as F-017 and F-016, here on TU106.
-- `total_mem` was changed after these runs, by #1887 (`a50ad920`), which models stock's reserved heap on Turing. It has not been re-run on this card.
-  - `[A]` For this card's heap range (`0x1fc0000..0x1f3d6ffff`, read under nvdriver in run 3), `turing_total_from_usable` gives 8163164160. That is 262144 bytes (256 KiB) less than the stock value above. For the Quadro RTX 6000 and the GTX 1650 it matches stock to the byte.
-  - The cause is not known. The heap range was not read under stock here, so the range may differ, not the model.
+- `total_mem` was changed after these runs, by #1887 (`a50ad920`), which models stock's reserved heap on Turing: see the 2026-12-22 run below, which re-checks it on this card.
 - One run of each driver. This is not a performance comparison.
+
+### 2026-12-22 re-run: #1887 memory model, GSP-RM 620.73.04, and #1577 under Ubuntu's libraries `[O]`
+Same card and host, a later live USB session (kernel `6.8.0-41-generic` again). Each pair below is one nvdriver run
+and one stock run of the release named, same guest command. `tools/probe_fb_stats.py` could not find this card's
+`/dev/nvidiaN` minor in any run (`no Device Minor ... in /proc/driver/nvidia/gpus`) except under stock 620.73.04,
+where it succeeded; not investigated further here.
+
+**580.178.04, pip CUDA 12.9 libraries, PTX kernel** (nvdriver `kernel-open/nvidia_rs.ko` sha256
+`c4f2d9f78efa41fc09451c782f8a9d02953eec748a9982dc9ab0513ad244ba09`, built from `heeen:pr/rpc-abi-per-release`
+`1e310887` for this host's kernel):
+
+| | nvdriver | stock |
+|---|---|---|
+| `total_mem` | 8163164160 | 8163426304 |
+| suite | 37/37 | 37/37 |
+
+`total_mem` matches the `turing_total_from_usable` prediction in the section above to the byte: **#1887's model is
+confirmed 256 KiB low on this card**, now by a direct read, not only by formula. The heap range was not read under
+stock in this pair either, so whether the model or the range differs is still open.
+
+**620.73.04, pip CUDA 12.9 libraries, PTX kernel** (nvdriver `master` `27e8a7b7`, module sha256
+`8f5971330c374fb56dd64672f663ec7e8f9f3c52a335573f447e81d4b535aca6`, `ga10x_gsp_rm=620.73.04`; stock 620.73.04
+open kernel modules built from NVIDIA's `.run` for this host's kernel):
+
+| | nvdriver | stock |
+|---|---|---|
+| `total_mem` | 8302886912 | 8178630656 |
+| suite | 37/37 | 37/37 |
+
+nvdriver reports 124,256,256 bytes (118.5 MiB) **more** than stock here, the opposite direction from the 580 path
+above and a different size. This is the first TU106 data point under 620.73.04 for #2272; no `turing_total_from_usable`-style model exists yet for the GMCAPI (620+) path.
+
+**580.178.04, Ubuntu `noble`'s CUDA 12.0.1 libraries (`libcublas12` etc.), cubin kernel:** both nvdriver and stock
+pass 36/37, both failing the same check, `primary_ctx_ok` (`cuDevicePrimaryCtxRetain` /
+`cuDevicePrimaryCtxGetState` / `cuDevicePrimaryCtxRelease`), with no CUDA call erroring (the suite aborts on any
+`CUcontext`/`CUresult` error, and did not). **Not #1577**: that issue is a `RM_MAP_MEMORY status=0x1f` at the
+second context, and `ctx2_ok`/`multi_ctx_ok` both pass here, under both drivers. `cufft_digest` is `0xf6a9a573`, the
+value the December report's recorded-GV100-runs comparison expected and did not get from the pip libraries
+(`0xa040fd07`, also reproduced here under both drivers with those libraries): this confirms the December guess that
+the digest difference was a library version, not a driver one.
+
+Since `primary_ctx_ok` fails identically under stock, it is not a driver bug. Not investigated further.
 
 ### CUDA Parity Suite digests vs recorded runs `[O]`/`[A]`
 The passing run's digests were compared with the GV100 runs recorded in `reports/final-parity-v19-3d-rust.json` and `reports/final-35c2-parity-v19-3d-rust.json`. Those runs match stock on GV100. On this card, **24 of 25** digests are identical, including:
