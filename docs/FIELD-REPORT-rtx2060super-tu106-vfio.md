@@ -4,6 +4,8 @@ Status: **observed on physical silicon, 2026-12-18.** All results are on bare `m
 
 The host ran from a Ubuntu live USB stick: nothing was installed on the machine's own disks. Every hardware run went through `tools/vm/run_vfio_guest.py`, so a driver fault could only take down the disposable guest.
 
+**Corrected 2026-12-22.** The first version of this report said that stock was never run on this card, and listed run 4 as a second passing nvdriver run. Run 4 was the stock 580.178.04 driver. nvdriver therefore has two passing runs (3 and 5), not three, and there is a paired stock baseline, now in [its own section](#paired-stock-580178-04-baseline-o).
+
 `[O]` = observed on this hardware. `[A]` = derived from source, recorded data or arithmetic, not measured here.
 
 Redacted: hostnames, user names, LAN addresses, GPU UUID.
@@ -25,7 +27,7 @@ Redacted: hostnames, user names, LAN addresses, GPU UUID.
 - Host OS: Ubuntu 24.04.1 desktop live image, kernel `6.8.0-41-generic`. AMD-Vi on with the default kernel command line, Secure Boot off.
 - The GPU drove the host's only monitor (`nouveau`) until the run. The desktop was then stopped and all four functions were bound to `vfio-pci` by the runner.
 - The runner's guest boots the host kernel, with the host `/usr` and the checkout read-only over 9p.
-- Every run used `NV_RS_VM_RAM_MB=8192 python3 tools/vm/run_vfio_guest.py --bdf 0000:27:00.0 --driver rust --rombar-off --timeout 600` with its own fresh `--out-dir` and an explicit `--cmd`. The guest commands, by run number in the table below:
+- Every run used `NV_RS_VM_RAM_MB=8192 python3 tools/vm/run_vfio_guest.py --bdf 0000:27:00.0 --driver rust --rombar-off --timeout 600` (run 4: `--driver stock --stock-kmods-dir ... --expect-stock-version 580.178.04` in place of `--driver rust`) with its own fresh `--out-dir` and an explicit `--cmd`. The guest commands, by run number in the table below:
   - Runs 2 and 9 (PTX, no extra libraries on `LD_LIBRARY_PATH`):
     `timeout 30 nvidia-smi; echo NVSMI_RC=$?; timeout 180 /repo/target/hardware-hello/cuda-parity-suite /repo/target/hardware-hello/native_hello.ptx "$GPU_BDF"; echo SUITE_RC=$?`
     Run 2 used `timeout 120` for the suite, and run 9 had no `echo` markers.
@@ -57,11 +59,11 @@ Redacted: hostnames, user names, LAN addresses, GPU UUID.
     - `libcuda`, `libnvidia-ml`, `libnvidia-ptxjitcompiler`, `libnvidia-nvvm` and `libnvidia-gpucomp`;
     - `nvidia-smi`;
     - `firmware/gsp_tu10x.bin`, to `/usr/lib/firmware/nvidia/580.178.04/`.
-  - No NVIDIA kernel module was installed.
+  - No NVIDIA kernel module was installed on the host. For run 4, the open kernel modules of the same package (`kernel-open/`) were built for the host kernel and loaded in the guest only: `nvidia.ko` sha256 `7dbc3f72abcdfe8c0b7cbf44eeb397d336b45995387e8993a8c9247f125ac8ca`, `nvidia-uvm.ko` sha256 `2639ad3d6690ad1710920a9b45a0f6dc74b4aa6597e87d3136fb70edb7bae74a`.
 - CUDA 12 libraries for the parity suite, from one of two sources:
   - pip wheels on `LD_LIBRARY_PATH`: cuBLAS `12.9.3.13`, cuFFT `11.4.1.4`, cuRAND `10.3.10.19`, cuSOLVER `11.7.5.82`, cuSPARSE `12.5.10.65`, NVRTC and nvJitLink `12.9.86`;
   - Ubuntu's `libcublas12` and related packages from `noble`: CUDA `12.0.1`, cuBLAS `12.0.2.224`.
-- No stock baseline on this card: the stock driver was not run in the guest. The digest comparison below uses recorded runs.
+- Stock baseline: run 4, on the same card, host session, guest command and libraries as run 3.
 
 ### Milestones reached `[O]`
 - [x] Module loads and binds the GPU in the guest; first-open bring-up completes.
@@ -69,7 +71,7 @@ Redacted: hostnames, user names, LAN addresses, GPU UUID.
 - [x] BAR1 self-check passes (`window->BAR1, BAR1->window` both equal the expected words).
 - [x] `nvidia-smi` works: `NVIDIA GeForce RTX 2060 ...`, 8192 MiB, P0, 24-25 W of 184 W, 35-37 C.
 - [x] CUDA Parity Suite: **37/37** checks with the pip CUDA 12.9 libraries.
-- [x] Clean unbind and `rmmod` on every run that reached the hardware: `rmmod_ok` and `clean_unload` true, `fwsec-sb` result 0, `booter-unload` result 0 with WPR2 hi 0.
+- [x] Clean unbind and `rmmod` on every nvdriver run that reached the hardware: `rmmod_ok` and `clean_unload` true, `fwsec-sb` result 0, `booter-unload` result 0 with WPR2 hi 0.
 
 ### Bring-up excerpt (passing run) `[O]`
 ```
@@ -91,13 +93,14 @@ ga10x: booter-unload: result, WPR2 lo, hi 0 1ffffe00 0 0
 ```
 
 ### All runs `[O]`
-Nine runs, all on the same `.ko`, card and host session. Four were made from a second agent session on the same host before the others.
+Nine runs on the same card and host session: eight with the same `nvidia_rs.ko`, and run 4 with stock 580.178.04. Four were made from a second agent session on the same host before the others.
 
 | Run | CUDA libs | Kernel arg | Result |
 |---|---|---|---|
 | 1 | none | ptx | runner error before boot: the QEMU CPU model was misconfigured (`unable to find CPU model '8'`); nothing reached the GPU |
 | 2 | none | ptx | suite `passed: false` only because cuBLAS/cuFFT/cuRAND/cuBLASLt/cuSPARSE/cuSOLVER/NVRTC were not installed; the 29 checks that need only the driver passed |
-| 3, 4 | pip 12.9 | ptx | **passed, 37/37** |
+| 3 | pip 12.9 | ptx | **passed, 37/37** |
+| 4 (**stock 580.178.04**) | pip 12.9 | ptx | passed, 37/37 |
 | 5 | pip 12.9 | cubin | **passed, 37/37** |
 | 6, 7, 8 | Ubuntu 12.0.1 | cubin | failed: `FAIL cuCtxCreate(&ctx_b, 0, dev): status=1` |
 | 9 | Ubuntu 12.0.1 | ptx | failed the same way |
@@ -108,6 +111,24 @@ Nine runs, all on the same `.ko`, card and host session. Four were made from a s
   - took 7-11 s of guest time;
   - ended with `timed_out: false`, `host_oops_or_unknown_taint: false` and `inputs_changed_or_unknown: []`.
 
+### Paired stock 580.178.04 baseline `[O]`
+Run 4 (stock) repeats run 3 (nvdriver) with the same guest command, kernel file, CUDA libraries and userspace.
+
+- **All digests are equal**, `cufft_digest` (`0xa040fd07`) and `cufft2d_digest` (`0x172a25d6`) included, and both runs pass 37/37.
+- Of the suite's 81 top-level result fields, 79 are equal. The other two:
+
+| Field | nvdriver | stock |
+|---|---|---|
+| `total_mem` | 8283160576 | 8163426304 |
+| `attributes.pageable_memory_access` | 0 | 1 |
+
+- `nvidia-smi` agrees with the first row: FB `Reserved` is 293 MiB under nvdriver and 407 MiB under stock. BAR1 `Used` is 0 MiB and 2 MiB.
+- These are the two differences that [the GTX 1650 (TU117) report](FIELD-REPORT-gtx1650-tu117-vfio.md) lists as F-017 and F-016, here on TU106.
+- `total_mem` was changed after these runs, by #1887 (`a50ad920`), which models stock's reserved heap on Turing. It has not been re-run on this card.
+  - `[A]` For this card's heap range (`0x1fc0000..0x1f3d6ffff`, read under nvdriver in run 3), `turing_total_from_usable` gives 8163164160. That is 262144 bytes (256 KiB) less than the stock value above. For the Quadro RTX 6000 and the GTX 1650 it matches stock to the byte.
+  - The cause is not known. The heap range was not read under stock here, so the range may differ, not the model.
+- One run of each driver. This is not a performance comparison.
+
 ### CUDA Parity Suite digests vs recorded runs `[O]`/`[A]`
 The passing run's digests were compared with the GV100 runs recorded in `reports/final-parity-v19-3d-rust.json` and `reports/final-35c2-parity-v19-3d-rust.json`. Those runs match stock on GV100. On this card, **24 of 25** digests are identical, including:
 - `fp64_3d`, `multistream`, `graph`, `coop`, `capture`, `vmm`, `async_pool`;
@@ -116,7 +137,9 @@ The passing run's digests were compared with the GV100 runs recorded in `reports
 
 The one that differs is `cufft_digest`: `0xa040fd07` here, against `0xf6a9a573` in the recorded runs. `cufft2d_digest` has no recorded value to compare with.
 
-`[A]` cuFFT selects architecture-specific kernels, and the cuFFT versions differ (the version behind the recorded runs is not stated). So this may be a library or architecture difference rather than a driver one. A stock run on this card would settle it, and none was made.
+`[A]` cuFFT selects architecture-specific kernels, and the cuFFT versions differ (the version behind the recorded runs is not stated). So this may be a library or architecture difference rather than a driver one.
+
+`[O]` It is not a driver difference: stock 580.178.04 on this card gives the same `0xa040fd07` (run 4).
 
 ### What fails `[O]`
 **A second CUDA context fails with Ubuntu's CUDA 12.0.1 libraries** (issue #1577):
@@ -148,7 +171,7 @@ This is the failure #1577 describes for cards whose BAR1 is shorter than video m
 
 ### Limitations
 - One card, one session, a VFIO guest only. There was no bare-metal run, no display output test and no performance measurement.
-- No stock baseline on this card, so the digest comparison is against recorded runs on another GPU, not a paired run.
+- The stock baseline is a single run, for the PTX kernel and the pip CUDA 12.9 libraries only. The CUDA 12.0.1 failure was not repeated under stock.
 - The guest used the host kernel and `/usr`. The host was a live image, so the setup cannot be reproduced bit for bit from a package list.
 
 ### Raw data
