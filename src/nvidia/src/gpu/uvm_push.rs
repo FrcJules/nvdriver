@@ -167,15 +167,16 @@ pub mod ce {
     pub const LAUNCH_DMA_DST_TYPE_PHYSICAL: u32 = 1 << 13;
     pub const LAUNCH_DMA_FLUSH_TYPE_GL: u32 = 1 << 25;
     pub const LAUNCH_DMA_DISABLE_PLC: u32 = 1 << 26;
-    /// The CE classes whose `ce_table` row (uvm_hal.c) has the `plc_mode` that returns 0.
     pub const TURING_DMA_COPY_A: u32 = 0xc5b5;
-    pub const AMPERE_DMA_COPY_A: u32 = 0xc6b5;
+    pub const AMPERE_DMA_COPY_B: u32 = 0xc7b5;
 
-    /// `ce_hal->plc_mode()` of a GPU with CE class `class`: DISABLE_PLC from AMPERE_DMA_COPY_B on.
+    /// `ce_hal->plc_mode()` of a GPU with CE class `class`: 0 up to AMPERE_DMA_COPY_A, DISABLE_PLC from
+    /// AMPERE_DMA_COPY_B on (the rows of `ce_table`, uvm_hal.c, inherit it from their parent class).
     pub const fn plc_mode(class: u32) -> u32 {
-        match class {
-            TURING_DMA_COPY_A | AMPERE_DMA_COPY_A => 0,
-            _ => LAUNCH_DMA_DISABLE_PLC,
+        if class >= AMPERE_DMA_COPY_B {
+            LAUNCH_DMA_DISABLE_PLC
+        } else {
+            0
         }
     }
     /// SET_REMAP_COMPONENTS (clc5b5.h:159-206): DST_X 2:0 and DST_Y 6:4 (CONST_A 4, CONST_B 5), COMPONENT_SIZE 17:16

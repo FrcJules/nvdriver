@@ -68,6 +68,21 @@ fn constants_match_the_stock_build() {
     assert_eq!(stock::GPFIFO_NOOP, GPFIFO_NOOP);
 }
 
+/// The rows of `ce_table` (uvm_hal.c), from MAXWELL_DMA_COPY_A to BLACKWELL_DMA_COPY_B; a GPU without a class gets no bit.
+#[test]
+fn plc_mode_is_disabled_from_ampere_b_on() {
+    for class in [0, 0xb0b5, 0xc0b5, 0xc1b5, 0xc3b5, 0xc5b5, 0xc6b5] {
+        assert_eq!(ce::plc_mode(class), 0, "{class:#x}");
+    }
+    for class in [0xc7b5, 0xc8b5, 0xc9b5, 0xcab5] {
+        assert_eq!(
+            ce::plc_mode(class),
+            ce::LAUNCH_DMA_DISABLE_PLC,
+            "{class:#x}"
+        );
+    }
+}
+
 /// SET_OBJECT of the CE class on subchannel 0, and GP100_UVM_SW's on the SW subchannel 5.
 #[test]
 fn init_methods_match_stock() {
