@@ -20,8 +20,8 @@
 
 use super::dcb_gpio::dcb_gpio_func_to_logical;
 use super::fan_cooler::{
-    LiveFanCoolerIdentity, LiveFanCoolerInfo, LivePmuFanStatus, VbiosFanTableEvidence,
-    VbiosFanTableSummary, NV_PGC6_SCI_FAN_CFG0, THERM_MAX_FAN_EVENTS,
+    LiveFanCoolerControl, LiveFanCoolerIdentity, LiveFanCoolerInfo, LivePmuFanStatus,
+    VbiosFanTableEvidence, VbiosFanTableSummary, NV_PGC6_SCI_FAN_CFG0, THERM_MAX_FAN_EVENTS,
 };
 use super::pmu_volt::Gv100ThermDeviceClass;
 use super::pmu_volt::{
@@ -251,15 +251,10 @@ impl<'a> Vbios<'a> {
         self.rom.get(at).copied()
     }
     fn u16(&self, at: usize) -> Option<u16> {
-        Some(u16::from_le_bytes([self.b(at)?, self.b(at + 1)?]))
+        crate::le::get::u16(self.rom, at)
     }
     fn u32(&self, at: usize) -> Option<u32> {
-        Some(u32::from_le_bytes([
-            self.b(at)?,
-            self.b(at + 1)?,
-            self.b(at + 2)?,
-            self.b(at + 3)?,
-        ]))
+        crate::le::get::u32(self.rom, at)
     }
     fn remap(&self, pointer: u32) -> Option<usize> {
         pmu_rom_offset(self.rom.len(), pointer, self.base, self.expansion)
@@ -566,10 +561,14 @@ impl<'a> Vbios<'a> {
                     pwm_freq_hz: le::idx::u32(row, 10) >> 8,
                     max_fan_events: le::idx::u32(&set, 0x20),
                     max_fan_min_time_ms: le::idx::u16(row, 20),
+                    control: LiveFanCoolerControl {
+                        rpm: [0x0c, 0x10].map(|at| le::idx::u32(&set, at)),
+                        pwm: [0x14, 0x18].map(|at| le::idx::u32(&set, at)),
+                        max_fan_pwm: le::idx::u32(&set, 0x24),
+                        tach_gain: le::idx::u32(&set, 0x38),
+                    },
                 },
             },
-            rpm: [0x0c, 0x10].map(|at| le::idx::u32(&set, at)),
-            pwm: [0x14, 0x18].map(|at| le::idx::u32(&set, at)),
         })
     }
 
@@ -915,16 +914,14 @@ impl Gv100FanCoolerStatus {
 /// [`Vbios::gv100_fan_cooler_report`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gv100FanCoolerReport {
-    /// The answer to `0x2080852e`.
+    /// The answers to `0x2080852e` and `0x20808530`.
     pub identity: LiveFanCoolerIdentity,
-    /// Minimum and maximum speed and duty, for the levels of `0x2080852f`.
-    rpm: [u32; 2],
-    pwm: [u32; 2],
 }
 
 impl Gv100FanCoolerReport {
     /// Joins a status row with the cooler's fields, for the answer to `0x2080852f`.
     pub fn status(&self, row: &Gv100FanCoolerStatus) -> LivePmuFanStatus {
+        let LiveFanCoolerControl { rpm, pwm, .. } = self.identity.info.control;
         LivePmuFanStatus {
             cooler_slot: self.identity.cooler_slot,
             cooler_type: self.identity.cooler_type,
@@ -936,10 +933,10 @@ impl Gv100FanCoolerReport {
             pwm_actual_fxp16: row.pwm_actual,
             rpm_target: row.rpm_target,
             rpm_last: row.rpm_last,
-            rpm_min: self.rpm[0],
-            rpm_max: self.rpm[1],
-            pwm_min_fxp16: self.pwm[0],
-            pwm_max_fxp16: self.pwm[1],
+            rpm_min: rpm[0],
+            rpm_max: rpm[1],
+            pwm_min_fxp16: pwm[0],
+            pwm_max_fxp16: pwm[1],
             // `OBJPMU+0x91a` starts levels at 30 %. Two Quadros showed 27 to 29 % under stock,
             // so it is clear there.
             bounded_level_scale: false,
@@ -1436,15 +1433,13 @@ impl<S: FnMut(u32, u8)> Out<'_, S> {
         Some(())
     }
     fn u16(&mut self, at: usize, v: u16) -> Option<()> {
-        let b = v.to_le_bytes();
-        self.u8(at, b[0])?;
-        self.u8(at + 1, b[1])
+        self.u8(at, v as u8)?;
+        self.u8(at + 1, (v >> 8) as u8)
     }
     fn u32(&mut self, at: usize, v: u32) -> Option<()> {
-        let b = v.to_le_bytes();
         let mut i = 0;
         while i < 4 {
-            self.u8(at + i, b[i])?;
+            self.u8(at + i, (v >> (i * 8)) as u8)?;
             i += 1;
         }
         Some(())
@@ -1936,7 +1931,7 @@ fn vpstate<S: FnMut(u32, u8)>(vb: &Vbios<'_>, o: &mut Out<'_, S>) -> Option<()> 
         // here such a row stays, with level 0. None is known on a GV100.
         let id = vb.b(rec)?;
         if id != 0 && id <= 0x0f {
-            o.u8(e + 6, vpstate_level(vb, id)?)?;
+            o.u8(e + 6, pstate_rank(vb, id)?.0)?;
         }
         let mut mask = 0u32;
         let mut d = 0;
@@ -1956,6 +1951,8 @@ fn vpstate<S: FnMut(u32, u8)>(vb: &Vbios<'_>, o: &mut Out<'_, S>) -> Option<()> 
     }
     Some(())
 }
+
+use super::gp100_perf_tables::ClockBounds;
 
 fn pstate<S: FnMut(u32, u8)>(vb: &Vbios<'_>, o: &mut Out<'_, S>) -> Option<()> {
     let t = vb.table(0x00)?;
@@ -1992,14 +1989,14 @@ fn pstate<S: FnMut(u32, u8)>(vb: &Vbios<'_>, o: &mut Out<'_, S>) -> Option<()> {
             let mut d = 0;
             while d < sn {
                 let sb = rec + bs + d * ss;
-                let nom = u32::from(vb.u16(sb)?);
+                let nom = vb.u16(sb)?;
                 let mm = vb.u32(sb + 2)?;
                 if nom != 0 || mm != 0 {
-                    let (lo, hi) = (mm & 0x3fff, (mm >> 14) & 0x3fff);
+                    let clocks = ClockBounds::from_pstate_words(nom, mm);
                     let k = if d < 8 { 1000 } else { 1 }; // [O] domain 8 is not a clock
-                    o.u32(e + 0x14 + d * 12, nom * k)?;
-                    o.u32(e + 0x18 + d * 12, lo * k)?;
-                    o.u32(e + 0x1c + d * 12, hi * k)?;
+                    o.u32(e + 0x14 + d * 12, u32::from(clocks.nominal_mhz) * k)?;
+                    o.u32(e + 0x18 + d * 12, u32::from(clocks.min_mhz) * k)?;
+                    o.u32(e + 0x1c + d * 12, u32::from(clocks.max_mhz) * k)?;
                 }
                 d += 1;
             }
@@ -2046,7 +2043,7 @@ fn pstate_flags(rom: u8) -> u32 {
 /// Level (rank among the valid P-states, lowest first) a VPSTATE row belongs to: the first
 /// level at least as fast as the row's P-state, or the last level when there is none
 /// (`_nv013055rm` 0x27ed35..0x27ed95; its bound `group+0x190` is the last level's index).
-fn vpstate_level(vb: &Vbios<'_>, id: u8) -> Option<u8> {
+fn pstate_rank(vb: &Vbios<'_>, id: u8) -> Option<(u8, Option<usize>)> {
     let number = pstate_number(id)?;
     let t = vb.table(0x00)?;
     let (hs, bs, n, ss, sn) = (
@@ -2056,19 +2053,32 @@ fn vpstate_level(vb: &Vbios<'_>, id: u8) -> Option<u8> {
         usize::from(vb.b(t + 4)?),
         usize::from(vb.b(t + 5)?),
     );
-    let (mut fit, mut levels) = (None, 0u8);
+    let (mut fit, mut disp, mut levels) = (None, None, 0u8);
     let mut i = 0;
     while i < n {
-        let row = vb.b(t + hs + i * (bs + ss * sn))?;
+        let at = t + hs + i * (bs + ss * sn);
+        let row = vb.b(at)?;
         if row != 0xff {
             if fit.is_none() && pstate_number(row)? <= number {
                 fit = Some(levels);
+                if bs >= 3 && ss >= 6 && sn > 7 {
+                    disp = Some(at + bs + 7 * ss);
+                }
             }
             levels += 1;
         }
         i += 1;
     }
-    Some(fit.unwrap_or(levels.saturating_sub(1)))
+    Some((fit.unwrap_or(levels.saturating_sub(1)), disp))
+}
+
+/// P0 rank and nominal DISP kHz for the PERF notice. Only the nominal word is needed.
+pub fn p0_notice_data(vb: &Vbios<'_>) -> Option<(u8, u32)> {
+    let (rank, disp) = pstate_rank(vb, 0x0f)?;
+    Some((
+        rank,
+        u32::from(ClockBounds::pstate_mhz(vb.u16(disp?)?)) * 1000,
+    ))
 }
 
 // ------------------------------------------------------------------- PMGR
@@ -2887,24 +2897,7 @@ pub fn extract_vbios_vf_profile(vb: &Vbios<'_>) -> Option<Gv100VbiosVfProfile> {
         min_gpc_mhz = 135;
     }
 
-    let mut volt_min_uv = crate::gpu::pmu_volt::MIN_SAFE_VOLT_UV;
-    let mut volt_max_uv = crate::gpu::pmu_volt::MAX_SAFE_VOLT_UV;
-    if let Some(volt) = vb.table(0x6c) {
-        if let (Some(hs), Some(es), Some(n)) = (vb.b(volt + 1), vb.b(volt + 2), vb.b(volt + 3)) {
-            if usize::from(es) >= 16 && n >= 1 {
-                let e0 = volt + usize::from(hs);
-                if let (Some(vmin), Some(vmax)) = (vb.u32(e0 + 8), vb.u32(e0 + 12)) {
-                    if vmin > 0 && vmax > vmin {
-                        volt_min_uv = crate::gpu::pmu_volt::clamp_safe_volt_uv(vmin);
-                        volt_max_uv = crate::gpu::pmu_volt::clamp_safe_volt_uv(vmax);
-                        if volt_max_uv < volt_min_uv {
-                            volt_max_uv = crate::gpu::pmu_volt::MAX_SAFE_VOLT_UV;
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let (volt_min_uv, volt_max_uv) = vbios_volt_bounds(vb)?;
 
     let raw_ndiv = ((boost_gpc_mhz.saturating_mul(2)).saturating_add(7)) / 15;
     let boost_gpc_ndiv = raw_ndiv.clamp(
@@ -3526,16 +3519,14 @@ pub fn pwr_device_status_shape(vb: &Vbios<'_>) -> Option<(u32, u16)> {
 /// slots of 0x60) the sub-group header `01 ff ff 00`, count, mask 0; zero elsewhere.
 pub fn copy_out_byte(mask: u32, count: u16, i: usize) -> u8 {
     const SUB: usize = 0x10 + 32 * 0x60;
-    let m = mask.to_le_bytes();
-    let c = count.to_le_bytes();
     match i {
         0 | SUB => 0x01,
         1 => 0xff,
         2 => COPY_OUT.class,
         4 => pwr_device_slots(mask) as u8,
-        8..=11 => m[i - 8],
+        8..=11 => (mask >> ((i - 8) * 8)) as u8,
         _ if i == SUB + 1 || i == SUB + 2 => 0xff,
-        _ if i == SUB + 4 || i == SUB + 5 => c[i - SUB - 4],
+        _ if i == SUB + 4 || i == SUB + 5 => (count >> ((i - SUB - 4) * 8)) as u8,
         _ => 0,
     }
 }
@@ -3581,6 +3572,8 @@ pub struct VbiosVoltConfig {
     pub default_pwm_dev_idx: u8,
     /// 12-bit hardware PWM period (`108_000_000 / freq_hz`, `1..=0x0fff`) from `param0[23:0]`.
     pub raw_period: u32,
+    /// Raw hardware duty stride. Zero is treated as one when enumerating entries.
+    pub duty_stride: u8,
     /// Signed 22-bit-extended PWM base voltage in µV from `param3[23:0]` (`_nv000275rm`).
     pub volt_base_uv: i32,
     /// Signed 22-bit-extended PWM offset scale in µV from `param4[23:0]` (`_nv000275rm`).
@@ -3663,7 +3656,7 @@ const fn volt_rail_hal(ver_hi: u8, hdr4: u8) -> Option<u8> {
     }
 }
 
-const fn volt_domain_from_idx(hal: u8, idx: u8) -> u8 {
+pub(crate) const fn volt_domain_from_idx(hal: u8, idx: u8) -> u8 {
     match (hal, idx) {
         (0..=2, 0) => VOLT_DOMAIN_LOGIC,
         (1, 1) => 2,
@@ -3679,17 +3672,19 @@ const fn volt_domain_from_idx(hal: u8, idx: u8) -> u8 {
 /// Stock 580.178.04 RM has no pre-sweep `stride * |scale| < raw_period` filter (`_nv000275rm`,
 /// `_nv060676rm`, `_nv016580rm`). Rejects configurations with more than
 /// `VOLT_DEVICE_MAX_ENTRIES` (`256`) in-range entries (`_nv000275rm` `0x2a9d75` ->
-/// `NV_ERR_INVALID_STATE`) or where stock `_nv060679rm` leaves `voltStepuV == 0` (fewer than
-/// two reachable entries in `[min_uv, max_uv]` or equal lowest two sorted entries), avoiding
-/// synthetic single-point fallbacks that could exceed `|scale_uv|`.
-fn volt_pwm_step_uv(
+/// `NV_ERR_INVALID_STATE`), `raw_period == 0`, or (if `!allow_zero_step`) `voltStepuV == 0`.
+pub(crate) fn volt_pwm_step_uv(
     raw_period: u32,
     base_uv: i32,
     scale_uv: i32,
     min_uv: u32,
     max_uv: u32,
     stride: u8,
+    allow_zero_step: bool,
 ) -> Option<u32> {
+    if raw_period == 0 {
+        return None;
+    }
     let step_k = u32::from(if stride == 0 { 1 } else { stride });
     let period_i64 = i64::from(raw_period);
     let base_i64 = i64::from(base_uv);
@@ -3726,10 +3721,10 @@ fn volt_pwm_step_uv(
         k = k.saturating_add(step_k).min(raw_period);
     }
     if count < 2 {
-        return None;
+        return allow_zero_step.then_some(0);
     }
     let step = lo1.saturating_sub(lo0);
-    (step > 0).then_some(step)
+    (allow_zero_step || step > 0).then_some(step)
 }
 
 /// The `LOGIC` rail's row of the `VOLT_RAIL` table: (table version, HAL, row number, row).
@@ -3763,6 +3758,35 @@ pub fn volt_rail_equations(vb: &Vbios<'_>) -> Option<VoltRailEquations> {
         margin: vfe(10),
         dynamic: byte(11),
     })
+}
+
+/// Intersect the board's default LOGIC device limits with the driver limits.
+pub fn vbios_volt_bounds(vb: &Vbios<'_>) -> Option<(u32, u32)> {
+    vbios_volt_authority(vb).map(|(bounds, _)| bounds)
+}
+
+/// Board-intersected limits and eligibility for the standard GV100 rollback PWM grid.
+pub fn vbios_volt_authority(vb: &Vbios<'_>) -> Option<((u32, u32), bool)> {
+    use crate::gpu::gv100_p0_boost::P0_VID_PERIOD;
+    use crate::gpu::pmu_volt::{PwmVoltScale, MAX_SAFE_VOLT_UV, MIN_SAFE_VOLT_UV};
+    // Stock divergence SD-215: a usable BIT 'P' with a null device pointer keeps driver limits.
+    let p = vb.perf_token(VOLT_BIT_P_MIN_BYTES)?;
+    if vb.u32(p + 0x6c)? == 0 {
+        // A confirmed absent PWM device uses the standard grid as local SD-215 policy.
+        return Some(((MIN_SAFE_VOLT_UV, MAX_SAFE_VOLT_UV), true));
+    }
+    let cfg = parse_volt_config(vb)?;
+    let (low, high) = (
+        cfg.volt_min_uv.max(MIN_SAFE_VOLT_UV),
+        cfg.volt_max_uv.min(MAX_SAFE_VOLT_UV),
+    );
+    let scale = PwmVoltScale::STANDARD;
+    let standard = cfg.raw_period == P0_VID_PERIOD
+        && cfg.volt_base_uv == scale.base_uv
+        && cfg.volt_offset_scale_uv == scale.offset_scale_uv
+        && cfg.duty_stride <= 1
+        && cfg.volt_step_uv == scale.quantum_uv;
+    (low <= high).then_some(((low, high), standard))
 }
 
 /// Parses read-only GV100 VBIOS VOLT 3.x (`BIT 'P'` v2 `VOLT_RAIL` `+0x68` and
@@ -3842,12 +3866,14 @@ pub fn parse_volt_config(vb: &Vbios<'_>) -> Option<VbiosVoltConfig> {
             volt_min_uv,
             volt_max_uv,
             rec[19],
+            false,
         )?;
         found = Some(VbiosVoltConfig {
             volt_domain_hal: hal,
             logic_rail_idx,
             default_pwm_dev_idx: idx as u8,
             raw_period,
+            duty_stride: rec[19],
             volt_base_uv,
             volt_offset_scale_uv,
             volt_min_uv,
